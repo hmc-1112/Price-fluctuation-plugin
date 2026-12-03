@@ -738,10 +738,11 @@ class Painter:
 
 
     # ---------------------------------------------------------- 分时面板
-    def render_panel(self, key, item, pts, src=""):
+    def render_panel(self, key, item, pts, src="", width=None):
         t = self.t
         PS = 2
-        W, Hh = PANEL_W, PANEL_H
+        W = int(width or PANEL_W)
+        Hh = PANEL_H
         size = (W * PS, Hh * PS)
         if self._pbuf is None or self._pbuf.size != size:
             self._pbuf = Image.new("RGB", size, self.key)
@@ -773,21 +774,20 @@ class Painter:
         if item and pct is not None:
             price_c = t[color_of(pct)]
         price_s = fmt(item["price"]) if item else "--"
-        d.text(((14 + tw + 8) * PS, 16 * PS), price_s, font=f_price,
-               fill=price_c, anchor="lm")
+        px0 = 14 + tw + 8
+        d.text((px0 * PS, 16 * PS), price_s, font=f_price, fill=price_c, anchor="lm")
+        if prev:
+            pw = d.textlength(price_s, font=f_price) / PS
+            d.text(((px0 + pw + 14) * PS, 17 * PS), "昨收 %s" % fmt(prev),
+                   font=f_cn, fill=t["time"], anchor="lm")
 
         if pct is not None:
             arrow = "▲" if pct > 0 else ("▼" if pct < 0 else "—")
             d.text(((W - 14) * PS, 17 * PS), "%s %.2f%%" % (arrow, abs(pct)),
                    font=f_mid, fill=t[color_of(pct)], anchor="rm")
 
-        # 昨收：移到上方
-        if prev:
-            d.text((14 * PS, 32 * PS), "昨收 %s" % fmt(prev), font=f_cn,
-                   fill=t["time"], anchor="lm")
-
         x0, x1 = 14, W - 16
-        y0, y1 = 46, Hh - 24
+        y0, y1 = 40, Hh - 24
         for gy in (y0, (y0 + y1) // 2, y1):
             d.line([(x0 * PS, gy * PS), (x1 * PS, gy * PS)], fill=t["border"], width=1)
 
@@ -981,12 +981,17 @@ class Widget:
                 return k
         return None
 
+    def _panel_size(self):
+        return max(PANEL_W, self._w or PANEL_W), PANEL_H
+
     def _place_panel(self):
         sw = user32.GetSystemMetrics(0)
         bx, by, _, _ = self._bar_rect()
-        x = max(4, min(bx, sw - sc(PANEL_W) - 6))
-        y = max(4, by - sc(PANEL_H) - 6)
-        self.panel.geometry("%dx%d+%d+%d" % (sc(PANEL_W), sc(PANEL_H), x, y))
+        w, h = self._panel_size()
+        x = max(4, min(bx, sw - sc(w) - 6))
+        y = max(4, by - sc(h) - 6)
+        self.panel.geometry("%dx%d+%d+%d" % (sc(w), sc(h), x, y))
+        self.panel_canvas.config(width=sc(w), height=sc(h))
 
     def _render_panel(self, force=False):
         if not self._panel_key or not self.panel:
@@ -995,13 +1000,14 @@ class Widget:
         item = self.state.get(k) or {}
         tr = self._trend.get(k) or {}
         pts = tr.get("pts") or []
-        sig = (k, item.get("price"), item.get("prev"), len(pts),
+        w, _ = self._panel_size()
+        sig = (k, w, item.get("price"), item.get("prev"), len(pts),
                pts[-1][0] if pts else "", tr.get("src", ""))
         if not force and sig == self._panel_sig:
             return
         self._panel_sig = sig
-        img = self.painter.render_panel(k, item, pts, tr.get("src", ""))
-        if self._panel_photo is not None:
+        img = self.painter.render_panel(k, item, pts, tr.get("src", ""), w)
+        if self._panel_photo is not None and self._panel_photo.width() == img.width:
             self._panel_photo.paste(img)
         else:
             self._panel_photo = ImageTk.PhotoImage(img)
@@ -1065,7 +1071,8 @@ class Widget:
             user32.GetCursorPos(ctypes.byref(pt))
             if self.panel and self.panel.winfo_viewable():
                 px, py = self.panel.winfo_x(), self.panel.winfo_y()
-                if px <= pt.x <= px + sc(PANEL_W) and py <= pt.y <= py + sc(PANEL_H):
+                pw, ph = self._panel_size()
+                if px <= pt.x <= px + sc(pw) and py <= pt.y <= py + sc(ph):
                     return
             bx, by, br, bb = self._bar_rect()
             bw, bh = br - bx, bb - by
@@ -1305,7 +1312,8 @@ class Widget:
         self._card = self.canvas.create_image(0, 0, anchor="nw")
         self._panel_photo = None
         if self.panel:
-            self.panel_canvas.config(width=sc(PANEL_W), height=sc(PANEL_H))
+            pw, ph = self._panel_size()
+            self.panel_canvas.config(width=sc(pw), height=sc(ph))
         self.relayout()
         log("DPI 变化 -> %.2f" % SCALE)
 
