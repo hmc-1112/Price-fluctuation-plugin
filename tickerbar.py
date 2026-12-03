@@ -818,9 +818,9 @@ class Painter:
             py = fy(prev)
             gx = x0
             while gx < x1:
-                d.line([(gx * PS, py * PS), (min(gx + 4, x1) * PS, py * PS)],
-                       fill=t["gray"], width=1)
-                gx += 8
+                d.line([(gx * PS, py * PS), (min(gx + 6, x1) * PS, py * PS)],
+                       fill=t["label"], width=max(1, PS + 1))
+                gx += 11
 
         poly = [(fx(i) * PS, fy(v) * PS) for i, (_, v) in enumerate(pts)]
         if len(poly) > 1:
