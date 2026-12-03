@@ -7,7 +7,7 @@ TickerBar - 任务栏行情条
 
 MIT License
 """
-__version__ = "1.1.0"
+__version__ = "1.1.1"
 import os
 import re
 import sys
@@ -602,6 +602,14 @@ F_REG = "C:/Windows/Fonts/msyh.ttc"
 F_NUM = "C:/Windows/Fonts/seguisb.ttf"
 
 
+def hhmm(s):
+    try:
+        h, m = s.split(":")
+        return int(h) * 60 + int(m)
+    except Exception:
+        return None
+
+
 def color_of(pct):
     if pct is None:
         return "gray"
@@ -708,8 +716,10 @@ class Painter:
             gx = x
             live = p["live"]
             x += txt(x, g[1], self.f_lbl, t["label"]) + 5
-            x += txt(x, p["price_s"], p["price_font"],
-                     t["price"] if live else t["gray"]) + 3
+            pc = t["price"] if live else t["gray"]
+            if live and p["pct"] is not None:
+                pc = t[color_of(p["pct"])]
+            x += txt(x, p["price_s"], p["price_font"], pc) + 3
             if g[2]:
                 x += txt(x, g[2], self.f_unit,
                          t["unit"] if live else t["gray"]) + 7
@@ -745,77 +755,107 @@ class Painter:
         f_title = load_font(F_REG, 11 * PS)
         f_price = load_font(F_NUM, 17 * PS)
         f_mid = load_font(F_NUM, 12 * PS)
-        f_sm = load_font(F_NUM, 9 * PS)
+        f_tiny = load_font(F_NUM, 8 * PS)
         f_cn = load_font(F_REG, 9 * PS)
 
         title = TITLE.get(key, key)
         if src:
             title = "%s · %s" % (title.split(" ")[0], src)
-        d.text((14 * PS, 17 * PS), title, font=f_title, fill=t["label"], anchor="lm")
+        d.text((14 * PS, 16 * PS), title, font=f_title, fill=t["label"], anchor="lm")
         tw = d.textlength(title, font=f_title) / PS
 
-        price_s = fmt(item["price"]) if item else "--"
-        d.text(((14 + tw + 8) * PS, 17 * PS), price_s, font=f_price,
-               fill=t["price"] if item else t["gray"], anchor="lm")
-
+        prev = (item or {}).get("prev") or 0
         pct = None
-        if item and item.get("prev"):
-            pct = (item["price"] - item["prev"]) / item["prev"] * 100
+        if item and prev:
+            pct = (item["price"] - prev) / prev * 100
+
+        price_c = t["gray"] if not item else t["price"]
+        if item and pct is not None:
+            price_c = t[color_of(pct)]
+        price_s = fmt(item["price"]) if item else "--"
+        d.text(((14 + tw + 8) * PS, 16 * PS), price_s, font=f_price,
+               fill=price_c, anchor="lm")
+
+        if pct is not None:
             arrow = "▲" if pct > 0 else ("▼" if pct < 0 else "—")
-            d.text(((W - 14) * PS, 18 * PS), "%s %.2f%%" % (arrow, abs(pct)),
+            d.text(((W - 14) * PS, 17 * PS), "%s %.2f%%" % (arrow, abs(pct)),
                    font=f_mid, fill=t[color_of(pct)], anchor="rm")
 
+        # 昨收：移到上方
+        if prev:
+            d.text((14 * PS, 32 * PS), "昨收 %s" % fmt(prev), font=f_cn,
+                   fill=t["time"], anchor="lm")
+
         x0, x1 = 14, W - 16
-        y0, y1 = 38, Hh - 24
+        y0, y1 = 46, Hh - 24
         for gy in (y0, (y0 + y1) // 2, y1):
             d.line([(x0 * PS, gy * PS), (x1 * PS, gy * PS)], fill=t["border"], width=1)
 
         if not pts:
             d.text(((W // 2) * PS, ((y0 + y1) // 2) * PS), "分时加载中…",
                    font=f_cn, fill=t["gray"], anchor="mm")
-        else:
-            vals = [v for _, v in pts]
-            prev = (item or {}).get("prev") or 0
-            lo, hi = min(vals), max(vals)
-            if prev:
-                lo, hi = min(lo, prev), max(hi, prev)
-            if hi - lo < 1e-9:
-                hi = lo + 1
-            pad = (hi - lo) * 0.12
-            lo -= pad
-            hi += pad
+            return img.resize((max(1, sc(W)), max(1, sc(Hh))), Image.LANCZOS)
 
-            def fy(v):
-                return y1 - (v - lo) / (hi - lo) * (y1 - y0)
+        vals = [v for _, v in pts]
+        lo, hi = min(vals), max(vals)
+        if prev:
+            lo, hi = min(lo, prev), max(hi, prev)
+        if hi - lo < 1e-9:
+            hi = lo + 1
+        pad = (hi - lo) * 0.12
+        lo -= pad
+        hi += pad
 
-            def fx(i):
-                return x0 + i / max(1, len(pts) - 1) * (x1 - x0)
+        def fy(v):
+            return y1 - (v - lo) / (hi - lo) * (y1 - y0)
 
-            line_c = t["price"]
-            if prev:
-                line_c = t["up"] if vals[-1] >= prev else t["down"]
-                py = fy(prev)
-                gx = x0
-                while gx < x1:
-                    d.line([(gx * PS, py * PS),
-                            (min(gx + 4, x1) * PS, py * PS)],
-                           fill=t["gray"], width=1)
-                    gx += 8
+        def fx(i):
+            return x0 + i / max(1, len(pts) - 1) * (x1 - x0)
 
-            poly = [(fx(i) * PS, fy(v) * PS) for i, (_, v) in enumerate(pts)]
-            if len(poly) > 1:
-                d.line(poly, fill=line_c, width=2 * PS, joint="curve")
-            px_, py_ = poly[-1]
-            d.ellipse([px_ - 3 * PS, py_ - 3 * PS, px_ + 3 * PS, py_ + 3 * PS],
-                      fill=line_c)
+        line_c = t["price"]
+        if prev:
+            line_c = t["up"] if vals[-1] >= prev else t["down"]
+            py = fy(prev)
+            gx = x0
+            while gx < x1:
+                d.line([(gx * PS, py * PS), (min(gx + 4, x1) * PS, py * PS)],
+                       fill=t["gray"], width=1)
+                gx += 8
 
-            d.text((x0 * PS, (Hh - 11) * PS), pts[0][0], font=f_sm,
-                   fill=t["time"], anchor="lm")
-            d.text((x1 * PS, (Hh - 11) * PS), pts[-1][0], font=f_sm,
-                   fill=t["time"], anchor="rm")
-            if prev:
-                d.text(((W // 2) * PS, (Hh - 11) * PS), "昨收 %s" % fmt(prev),
-                       font=f_cn, fill=t["time"], anchor="mm")
+        poly = [(fx(i) * PS, fy(v) * PS) for i, (_, v) in enumerate(pts)]
+        if len(poly) > 1:
+            d.line(poly, fill=line_c, width=2 * PS, joint="curve")
+        px_, py_ = poly[-1]
+        d.ellipse([px_ - 3 * PS, py_ - 3 * PS, px_ + 3 * PS, py_ + 3 * PS],
+                  fill=line_c)
+
+        # 底部：开盘时间 / 休市断点 / 最新时间
+        lab_y = Hh - 8
+        d.text((x0 * PS, lab_y * PS), pts[0][0], font=f_tiny,
+               fill=t["time"], anchor="lm")
+        d.text((x1 * PS, lab_y * PS), pts[-1][0], font=f_tiny,
+               fill=t["time"], anchor="rm")
+
+        breaks = []
+        for i in range(1, len(pts)):
+            a, b = hhmm(pts[i - 1][0]), hhmm(pts[i][0])
+            if a is None or b is None:
+                continue
+            if (b - a) % 1440 > 6:          # 超过 6 分钟视为休市
+                breaks.append(i - 1)
+
+        for i in breaks:
+            bx = fx(i)
+            yy = y0
+            while yy < y1:                  # 断点竖虚线
+                d.line([(bx * PS, yy * PS), (bx * PS, min(yy + 3, y1) * PS)],
+                       fill=t["border"], width=1)
+                yy += 6
+            label = "%s→%s" % (pts[i][0], pts[i + 1][0])
+            lw = d.textlength(label, font=f_tiny) / PS
+            if bx - lw / 2 > x0 + 30 and bx + lw / 2 < x1 - 30:
+                d.text((bx * PS, lab_y * PS), label, font=f_tiny,
+                       fill=t["time"], anchor="mm")
 
         return img.resize((max(1, sc(W)), max(1, sc(Hh))), Image.LANCZOS)
 
