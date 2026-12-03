@@ -841,21 +841,28 @@ class Painter:
             a, b = hhmm(pts[i - 1][0]), hhmm(pts[i][0])
             if a is None or b is None:
                 continue
-            if (b - a) % 1440 > 6:          # 超过 6 分钟视为休市
+            if (b - a) % 1440 > 5:          # 超过 5 分钟即视为休市（含小节休息）
                 breaks.append(i - 1)
 
+        used = [(x0, x0 + 34, 0), (x1 - 34, x1, 0)]      # 首尾标签已占位
         for i in breaks:
             bx = fx(i)
             yy = y0
-            while yy < y1:                  # 断点竖虚线
+            while yy < y1:                                # 断点竖虚线
                 d.line([(bx * PS, yy * PS), (bx * PS, min(yy + 3, y1) * PS)],
                        fill=t["border"], width=1)
                 yy += 6
-            label = "%s→%s" % (pts[i][0], pts[i + 1][0])
+            label = "%s/%s" % (pts[i][0], pts[i + 1][0])
             lw = d.textlength(label, font=f_tiny) / PS
-            if bx - lw / 2 > x0 + 30 and bx + lw / 2 < x1 - 30:
-                d.text((bx * PS, lab_y * PS), label, font=f_tiny,
-                       fill=t["time"], anchor="mm")
+            l, r2 = bx - lw / 2, bx + lw / 2
+            for row in (0, 1):                            # 挤不下就换一行
+                clash = any(rw == row and not (r2 + 4 < a or l - 4 > b)
+                            for a, b, rw in used)
+                if not clash and l >= x0 and r2 <= x1:
+                    d.text((bx * PS, (lab_y - row * 9) * PS), label,
+                           font=f_tiny, fill=t["time"], anchor="mm")
+                    used.append((l, r2, row))
+                    break
 
         return img.resize((max(1, sc(W)), max(1, sc(Hh))), Image.LANCZOS)
 
